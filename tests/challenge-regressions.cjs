@@ -6,7 +6,8 @@ const source = fs.readFileSync(process.env.VLM_SOURCE || path.join(__dirname, '.
 
 // Cloudflare challenge documents and Trusted Types pages, served by Playwright
 // routing (no real network). Response headers must never switch protection
-// off; only the user's site rules decide. Live challenges need a device run.
+// off; only the user's site rules and the opt-in challenge-frame toggle (keyed
+// on the frame's own origin) decide. Live challenges need a device run.
 const settings = { enabled: true, latitude: 35.68, longitude: 139.76, approximateSeed: 1, timezoneEnabled: true, timezone: 'Asia/Tokyo', siteMode: 'all', floatingButtonEnabled: true };
 const TT = "default-src 'none'; script-src 'nonce-n' 'unsafe-eval'; style-src 'unsafe-inline'; frame-src *; require-trusted-types-for 'script'";
 function injection(uiState, overrides) {
@@ -23,6 +24,43 @@ function probe() {
     menus: (window.__menus || []).length,
     violations: (window.__violations || []).slice(),
   };
+}
+
+const CF_URL = 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/if/ov2/';
+// A site embedding Cloudflare's challenge frame. Inside each frame an about:blank
+// child is created and the userscript is run in it explicitly, so the inherited
+// origin path is exercised whether or not the manager injects into about:blank.
+async function visitChallengeFrame(overrides) {
+  const ctx = await browser.newContext({ timezoneId: 'America/New_York' });
+  try {
+    const code = injection('{"onboardingSeen":true}', overrides);
+    await ctx.addInitScript(code);
+    await ctx.route('**/*', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: route.request().url().includes('challenges.cloudflare.com')
+        ? '<!doctype html><body>challenge</body>'
+        : `<!doctype html><body><iframe src="${CF_URL}"></iframe></body>`,
+    }));
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('http://site.test/with-challenge');
+    await page.waitForTimeout(500);
+    const nested = (code) => {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      frame.contentWindow.eval(code);
+      return frame.contentWindow.Intl.DateTimeFormat().resolvedOptions().timeZone;
+    };
+    const challenge = page.frames().find((frame) => frame.url().includes('challenges.cloudflare.com'));
+    return {
+      site: await page.evaluate(probe),
+      siteBlank: await page.evaluate(nested, code),
+      challenge: await challenge.evaluate(probe),
+      challengeBlank: await challenge.evaluate(nested, code),
+      errors,
+    };
+  } finally { await ctx.close(); }
 }
 
 let browser, total = 0, failures = 0;
@@ -92,6 +130,34 @@ async function visit(url, headers, uiState = '{"onboardingSeen":true}', override
     assert.deepEqual(excluded.errors, []);
     const other = await visit('http://site.test/', {}, undefined, denylist);
     assert.equal(other.top.timezone, 'Asia/Tokyo');
+  });
+  // Opt-in toggle: off by default, decided only by the frame's own origin.
+  await check('challenge frame toggle off (default): the challenge frame stays spoofed', async () => {
+    const result = await visitChallengeFrame({});
+    assert.equal(result.site.timezone, 'Asia/Tokyo');
+    assert.equal(result.challenge.timezone, 'Asia/Tokyo');
+    assert.equal(result.challengeBlank, 'Asia/Tokyo');
+    assert.deepEqual(result.errors, []);
+  });
+  await check('challenge frame toggle on: only the challenge frame and its blank child are native', async () => {
+    const result = await visitChallengeFrame({ cloudflareChallengeNative: true });
+    assert.equal(result.challenge.timezone, 'America/New_York');
+    assert.equal(result.challenge.menus, 0);
+    assert.equal(result.challengeBlank, 'America/New_York');
+    // The embedding site and the site's own about:blank frame keep protection.
+    assert.equal(result.site.timezone, 'Asia/Tokyo');
+    assert.equal(result.site.menus, 2);
+    assert.equal(result.siteBlank, 'Asia/Tokyo');
+    assert.deepEqual(result.errors, []);
+  });
+  await check('challenge frame toggle on: response headers still cannot switch a site off', async () => {
+    const result = await visit('http://site.test/', { 'Server-Timing': 'chlray;desc="8a1b2c3d4e5f6a7b"' }, undefined, { cloudflareChallengeNative: true });
+    assert.equal(result.top.timezone, 'Asia/Tokyo');
+    assert.deepEqual(result.geo, { permission: 'granted', position: '35.68,139.76' });
+    const lookalike = await visit('http://challenges.cloudflare.com.site.test/cdn-cgi/challenge-platform/h/g/turnstile/if/ov2/', {}, undefined, { cloudflareChallengeNative: true });
+    assert.equal(lookalike.top.timezone, 'Asia/Tokyo');
+    const plainHttp = await visit('http://challenges.cloudflare.com/', {}, undefined, { cloudflareChallengeNative: true });
+    assert.equal(plainHttp.top.timezone, 'Asia/Tokyo');
   });
   for (const uiState of ['{"onboardingSeen":true}', '{}']) {
     await check(`Trusted Types page UI raises no errors or violations (${uiState === '{}' ? 'first run' : 'returning'})`, async () => {

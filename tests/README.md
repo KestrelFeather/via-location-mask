@@ -18,6 +18,15 @@ node tests/challenge-regressions.cjs
 
 可设置 `BROWSER_PATH` 使用已有 Chromium/Edge 可执行文件；已有 Playwright 安装也可以通过 `NODE_PATH` 引入。日期对照需要完整 Git 克隆中保留 v1.0.4 提交 `c8c25c0`。
 
+## v1.0.16 验证结果
+
+实际浏览器：Chromium 153（Playwright 自带）。`challenge-regressions.cjs` 9/9；其余八套 30/30、3/3、4/4、8/8、32/32、15/15、24/24、34/34，共 159 组通过。使用 `VLM_SKIP_BENCH=1`。
+
+- 网站页面嵌入 `https://challenges.cloudflare.com/...` 质询 frame，并在网站和质询 frame 中各创建一个 about:blank 子 frame、在其中显式运行脚本，以覆盖继承来源的判断路径。
+- 开关关闭（默认）：网站、质询 frame 及其子 frame 均伪装。开关开启：质询 frame 及其子 frame 为原生时区且没有菜单，网站和网站的子 frame 仍伪装。
+- 开关开启时，发送 `Server-Timing: chlray` 的站点仍伪装时区并返回伪装定位；`http://challenges.cloudflare.com.site.test/...` 与 `http://challenges.cloudflare.com/` 均不触发。
+- `VLM_SOURCE` 指向 v1.0.15（`c2d7748`）时开启开关的组失败；把 about:blank 来源继承改为不执行的变异版本，同组因子 frame 仍报伪装时区而失败。
+
 ## v1.0.15 验证结果
 
 实际浏览器：Chromium 153（Playwright 自带）。`challenge-regressions.cjs` 6/6；其余八套 30/30、3/3、4/4、8/8、32/32、15/15、24/24、34/34，共 156 组通过。使用 `VLM_SKIP_BENCH=1`。

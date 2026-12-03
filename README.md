@@ -30,7 +30,7 @@ https://raw.githubusercontent.com/KestrelFeather/via-location-mask/main/via-loca
 - 跨域 iframe 和 Service Worker 无法覆盖，URL Worker 为实验性功能。
 - Temporal、SharedWorker 仅在浏览器原生提供时包装，不会为不支持的 WebView 添加 API。同一注入实例管理的 SharedWorker 连接复用替换后的 URL；不同标签页或独立注入实例之间的共享身份无法保证。
 - iframe 的同步覆盖发生在 DOM 插入方法返回前；不保证覆盖 HTML 解析器或插入过程中已经执行的子页面脚本。MutationObserver 和 load 监听继续作为补充。
-- 强制 Trusted Types 的页面（包括 Cloudflare 质询页）上，Worker 退回原生环境，Worker 里的时区与页面伪装时区不一致，可被比对出来。若某个网站无法通过 Cloudflare 质询，可将应用模式切换为“除匹配列表外的网站”，并添加 `challenges.cloudflare.com`（Turnstile 质询 frame）及该网站本身（托管质询过渡页与网站同址）；“所有网站”模式不读取规则列表。被排除的页面仍安装包装函数，但全部按原生行为返回。托管质询会把 `cf_clearance` 与 IP 绑定，伪装时区与 VPN 出口所在地区不一致也可能触发更严格的质询，建议使用 VPN 出口同步。
+- 强制 Trusted Types 的页面（包括 Cloudflare 质询页）上，Worker 退回原生环境，Worker 里的时区与页面伪装时区不一致，可被比对出来。若某个网站无法通过 Cloudflare 质询，可先在设置中开启“Cloudflare 质询 frame 不伪装”（只影响 Cloudflare 的质询 frame）；仍不行时，可将应用模式切换为“除匹配列表外的网站”，并添加 `challenges.cloudflare.com`（Turnstile 质询 frame）及该网站本身（托管质询过渡页与网站同址）；“所有网站”模式不读取规则列表。被排除的页面仍安装包装函数，但全部按原生行为返回。托管质询会把 `cf_clearance` 与 IP 绑定，伪装时区与 VPN 出口所在地区不一致也可能触发更严格的质询，建议使用 VPN 出口同步。
 - 强制 Trusted Types 的页面拒绝补丁 Blob URL 时，会用页面原始参数创建 Worker，以保留网站功能；该 Worker 使用原生环境，不保证时区/语言伪装。脚本不会创建宽松的 Trusted Types policy。
 - Trusted Types 回退会再次转换原始 Worker 选项，因此成功的选项 getter 可能执行两次；getter 自己抛出的异常直接返回页面，不重试。
 - Via 没有扩展后台任务；VPN 自动同步只在至少一个网页标签运行时工作。
@@ -51,6 +51,12 @@ https://raw.githubusercontent.com/KestrelFeather/via-location-mask/main/via-loca
 - 随后可能依次把该 IP 发送给一个或多个 IP 地理服务（FreeIPAPI、GeoJS、ReallyFreeGeoIP、ipinfo），成功后停止；结果缓存 30 天。
 - 第三方服务会收到正常网络连接附带的来源 IP，并处理相应查询词、坐标或待查询 IP。请同时查看各服务自己的条款与隐私政策。
 - 本项目没有自己的上报服务器；项目自身只在 Via 的脚本存储中持久化设置、缓存，以及用于识别重复注入的最近 200 个页面标记（网址与加载时间的哈希值，不保存网址本身）。
+
+## v1.0.16 新增
+
+- 设置面板“网站范围”中新增“Cloudflare 质询 frame 不伪装”，默认关闭。开启后，脚本在 Cloudflare 的质询 frame（来源为 `https://challenges.cloudflare.com`，以及其中继承该来源的 about:blank frame）中于任何修改之前退出，该 frame 保持完全原生；Cloudflare 会在其中看到真实时区和语言，该 frame 不读取定位。
+- 只按 frame 自身的来源判断，来源取自不可伪造的 `location`（about:blank 使用 `location.ancestorOrigins`）；不读取响应头或页面内容，其他网站无法触发。嵌入质询的网站页面、网站自己的 frame 和托管质询过渡页仍按应用模式处理；“所有网站”模式下同样生效。
+- `tests/challenge-regressions.cjs` 增至 9 组：默认关闭时质询 frame 仍伪装；开启后只有质询 frame 及其 about:blank 子 frame 恢复原生，嵌入网站及其 about:blank frame 仍伪装；发送 `chlray` 的站点、仿冒域名 `challenges.cloudflare.com.site.test` 和 http 来源均不受影响。v1.0.15 上开启开关的组失败；去掉 about:blank 来源继承后同组失败。九套回归共 159 组通过（Chromium 153）。尚未对真实 Cloudflare 质询实测。
 
 ## v1.0.15 修复
 

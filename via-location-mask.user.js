@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Via Location Mask
 // @namespace    https://kestrelfeather.com/via-location-mask
-// @version      1.0.15
+// @version      1.0.16
 // @description  Site-scoped geolocation, locale and timezone protection for Via Browser.
 // @author       Via Location Mask contributors
 // @license      MIT
@@ -59,6 +59,33 @@
 
 (function () {
   "use strict";
+
+  // Opt-in only (default off): leave Cloudflare's challenge frame fully native.
+  // The decision rests on this document's own origin, read from the
+  // unforgeable Location object, so no other site can trigger it; response
+  // headers and page content are never consulted. Runs before anything is
+  // patched, while no page script has run in this document yet.
+  if (cloudflareChallengeFrameExcluded()) return;
+
+  function cloudflareChallengeFrameExcluded() {
+    try {
+      let origin = location.origin;
+      // about:blank/srcdoc frames inherit their creator's origin but report
+      // "null"; use the parent's origin, also exposed only by Location.
+      if (location.protocol === "about:") {
+        const ancestors = location.ancestorOrigins;
+        origin = ancestors && ancestors.length ? ancestors[0] : "";
+      }
+      if (origin !== "https://challenges.cloudflare.com") return false;
+      if (typeof GM_getValue !== "function") return false;
+      // Same key as STORAGE_KEY, which is not yet initialized at this point.
+      const saved = GM_getValue("via-location-mask.settings.v1", null);
+      const parsed = typeof saved === "string" ? JSON.parse(saved) : saved;
+      return !!parsed && parsed.cloudflareChallengeNative === true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // Private, startup-only snapshot. Never pass this object to page callbacks.
   // The same factory is serialized into workers before their scripts execute.
@@ -474,7 +501,7 @@
 
   const I = captureIntrinsics(globalThis);
 
-  const VERSION = "1.0.15";
+  const VERSION = "1.0.16";
   const STORAGE_KEY = "via-location-mask.settings.v1";
   const NETWORK_KEY = "via-location-mask.network.v1";
   const UI_STATE_KEY = "via-location-mask.ui.v1";
@@ -515,6 +542,7 @@
     vpnAutoSync: false,
     vpnCheckMinutes: 15,
     floatingButtonEnabled: false,
+    cloudflareChallengeNative: false,
     debug: false,
   });
 
@@ -914,6 +942,7 @@
         I.Math.min(1440, I.Math.round(finiteNumber(raw.vpnCheckMinutes, 15)))
       ),
       floatingButtonEnabled: raw.floatingButtonEnabled === true,
+      cloudflareChallengeNative: raw.cloudflareChallengeNative === true,
       debug: raw.debug === true,
     };
   }
@@ -3798,6 +3827,8 @@
             <textarea id="sitePatterns" spellcheck="false" placeholder="example.com&#10;*.example.org&#10;https://site.com/maps/*"></textarea>
             <div class="rule-actions"><button id="addCurrentSite" type="button">添加当前网站</button></div>
             <div id="scopePreview" class="notice"></div>
+            <label class="check"><input id="cloudflareChallengeNative" type="checkbox">Cloudflare 质询 frame 不伪装</label>
+            <div class="muted">默认关闭。开启后，脚本在 Cloudflare 的质询 frame（来源为 challenges.cloudflare.com，包括其中嵌套的空白 frame）中完全不运行，Cloudflare 会看到真实时区和语言；该 frame 不读取定位。只按 frame 自身的来源判断，其他网站无法触发；网站页面本身和“Just a moment…”过渡页仍按上方应用模式处理。</div>
           </div>
           <div class="section"><h3>Worker</h3>
             <label class="check"><input id="workerEnabled" type="checkbox">同步内联 Blob/Data Worker</label>
@@ -4007,6 +4038,7 @@
       byId("vpnAutoSync").checked = value.vpnAutoSync;
       byId("vpnCheckMinutes").value = I.StringCtor(value.vpnCheckMinutes);
       byId("floatingButtonEnabled").checked = value.floatingButtonEnabled;
+      byId("cloudflareChallengeNative").checked = value.cloudflareChallengeNative;
       workingProfiles = I.methods.map(value.profiles, (profile) => ({ ...profile }));
       renderProfiles();
       byId("debug").checked = value.debug;
@@ -4287,6 +4319,7 @@
         vpnAutoSync: byId("vpnAutoSync").checked,
         vpnCheckMinutes: I.NumberCtor(byId("vpnCheckMinutes").value),
         floatingButtonEnabled: byId("floatingButtonEnabled").checked,
+        cloudflareChallengeNative: byId("cloudflareChallengeNative").checked,
         debug: byId("debug").checked,
       });
       close();
